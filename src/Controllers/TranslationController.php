@@ -9,7 +9,7 @@ use WaldorfshopTranslations\Services\Runner;
 use WaldorfshopTranslations\Services\HttpClient;
 class TranslationController extends Controller
 {
-    const RELEASE = '0.5.0';
+    const RELEASE = '0.6.0';
     private function identityId(array $data): int
     {
         $id = (int)($data['id'] ?? 0);
