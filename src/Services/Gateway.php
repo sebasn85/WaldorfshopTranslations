@@ -79,6 +79,16 @@ class Gateway
         return $result;
     }
 
+    /** Diagnostic branch only. Read the pilot's bullet sources without building a write snapshot. */
+    public function toverluxTestBulletPoints(): array
+    {
+        $this->snapshotItem = 0;
+        $this->extraFields = [];
+        $result = [];
+        $this->readBulletPoints(42990365, $result);
+        return $result['de']['_extra'] ?? [];
+    }
+
     private function readBulletPoints(int $item, array &$result): void
     {
         // Read explicit owners, including the main variation for inherited bullet points.
