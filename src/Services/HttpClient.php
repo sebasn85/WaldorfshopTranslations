@@ -46,7 +46,7 @@ class HttpClient
         if (!is_array($result) || ($result['ok'] ?? false) !== true) {
             $status = (int)($result['status'] ?? 0);
             if (($service === 'deepl' && $path === '/v2/translate' && in_array($status, [400, 413, 422], true)) ||
-                ($service === 'plenty' && strpos($path, '/rest/items/') === 0 && in_array($status, [400, 404, 409, 410, 413, 422], true))) {
+                ($service === 'plenty' && (strpos($path, '/rest/items/') === 0 || strpos($path, '/rest/v2/properties/relations') === 0) && in_array($status, [400, 404, 409, 410, 413, 422], true))) {
                 throw new TranslationIssue('api_rejected', $service . ': Artikelanfrage abgelehnt (HTTP ' . $status . ').');
             }
             throw new ProcessingPause('service', $service . ': API-Aufruf fehlgeschlagen (HTTP ' . (int)($result['status'] ?? 0) . ').', $status > 0);
