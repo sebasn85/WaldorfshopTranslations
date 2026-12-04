@@ -9,7 +9,7 @@ class RecoveryReview
         foreach ($corrections as $lang => $fields) {
             if (!isset($settings['targets'][$lang]) || !is_array($fields)) { throw new TranslationIssue('invalid_correction', 'Nicht freigegebene Sprache oder Feldkorrektur.'); }
             foreach ($fields as $field => $text) {
-                if (!in_array($field, TranslationEngine::FIELDS, true) || !isset($job['targets'][$lang]['needed'][$field]) || !is_string($text)) {
+                if (!array_key_exists($field, $job['source']) || !isset($job['targets'][$lang]['needed'][$field]) || !is_string($text)) {
                     throw new TranslationIssue('invalid_correction', 'Nur vorhandene Übersetzungsfelder dieses Auftrags dürfen korrigiert werden.');
                 }
                 TranslationEngine::validate($job['targets'][$lang]['needed'][$field], $text, $field);
@@ -61,7 +61,7 @@ class RecoveryReview
                     try { TranslationEngine::validate($source, $translated, $field); $reusable++; }
                     catch (\Throwable $error) { $issues[] = TranslationIssue::details($error) + ['language'=>$lang,'field'=>$field]; }
                 }
-                $current = $fresh['targets'][$lang]['before'][$field];
+                $current = $fresh['targets'][$lang]['before'][$field] ?? '';
                 $before = $target['before'][$field];
                 if ($current !== $before && !TranslationEngine::sameStoredText($field, $current, (string)$translated)) {
                     $issues[] = ['code'=>'target_changed','language'=>$lang,'field'=>$field,'message'=>'Zieltext außerhalb dieses Auftrags geändert.'];
