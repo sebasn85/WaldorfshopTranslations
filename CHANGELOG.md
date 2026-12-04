@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.0 — 2026-12-04
+
+- Translate the three Waldorfshop bullet properties (group 8, IDs 26–28) at their owning variation and German alternate text per item image.
+- Preserve existing independent translations on first import. Missing values and exact German copies use the configured target languages, glossary, budget and verified write workflow.
+- Additional Plenty API permissions cover reading item variations, property relations, item images and image names, and creating or updating localized relation values and image names.
+
 ## 0.5.0 — 2026-10-24 (local preparation, not deployed)
 
 - Explicit, context-bound approval to keep existing translated fields when German is empty. No automatic acceptance or deletion.
