@@ -8,6 +8,9 @@ class Gateway
 {
     private $lastBilledCharacters = null;
     private $http;
+    private $extraFields = [];
+    private $snapshotItem = 0;
+    private const BULLET_PROPERTIES = [26, 27, 28];
     public function __construct(HttpClient $http) { $this->http = $http; }
     private function rows($response): array
     {
@@ -67,13 +70,104 @@ class Gateway
             if (!$lang || isset($result[$lang]) || (int)($row['itemId'] ?? 0) !== (int)$candidate['item_id']) { throw new TranslationIssue('gateway', 'Artikeltext-Zuordnung ungültig.'); }
             $result[$lang] = $row;
         }
+        $item = (int)$candidate['item_id'];
+        $this->extraFields = [];
+        $this->snapshotItem = 0;
+        $this->readBulletPoints($item, $result);
+        $this->readImageAlternates($item, $result);
+        $this->snapshotItem = $item;
         return $result;
     }
+
+    private function readBulletPoints(int $item, array &$result): void
+    {
+        // Read explicit owners, including the main variation for inherited bullet points.
+        foreach ($this->pages('/rest/items/' . $item . '/variations') as $variation) {
+            $variationId = (int)($variation['id'] ?? 0);
+            if ($variationId <= 0 || (int)($variation['itemId'] ?? 0) !== $item) {
+                throw new TranslationIssue('gateway', 'Varianten-Zuordnung für Bulletpoints ungültig.');
+            }
+            $query = ['targetId'=>$variationId, 'type'=>'item', 'with'=>'values'];
+            foreach ($this->pages('/rest/v2/properties/relations', $query) as $relation) {
+                if ((int)($relation['targetId'] ?? 0) !== $variationId || ($relation['type'] ?? '') !== 'item') {
+                    throw new TranslationIssue('gateway', 'Eigenschaft gehört zu einer anderen Variante.');
+                }
+                $property = (int)($relation['propertyId'] ?? 0);
+                if (!in_array($property, self::BULLET_PROPERTIES, true) || (int)($relation['groupId'] ?? 0) !== 8) { continue; }
+                $id = (int)($relation['id'] ?? 0);
+                if ($id <= 0 || !isset($relation['values'])) {
+                    throw new TranslationIssue('gateway', 'Textwerte der Bulletpoint-Verknüpfung fehlen.');
+                }
+                $this->recordExtra($result, 'bullet:' . $variationId . ':' . $property . ':' . $id,
+                    $id, $this->rows($relation['values']), false);
+            }
+        }
+    }
+
+    private function readImageAlternates(int $item, array &$result): void
+    {
+        $path = '/rest/items/' . $item . '/images';
+        foreach ($this->pages($path) as $image) {
+            $id = (int)($image['id'] ?? 0);
+            if ($id <= 0 || (int)($image['itemId'] ?? 0) !== $item) {
+                throw new TranslationIssue('gateway', 'Artikelbild-Zuordnung ungültig.');
+            }
+            $names = isset($image['names']) ? $this->rows($image['names']) : $this->pages($path . '/' . $id . '/names');
+            $this->recordExtra($result, 'imageAlt:' . $id, $id, $names, true);
+        }
+    }
+
+    private function recordExtra(array &$result, string $field, int $owner, array $values, bool $isImage): void
+    {
+        $localized = [];
+        $ids = [];
+        foreach ($values as $row) {
+            $lang = strtolower((string)($row['lang'] ?? ''));
+            $ownerKey = $isImage ? 'imageId' : 'relationId';
+            if (!$lang || isset($ids[$lang]) || (int)($row[$ownerKey] ?? 0) !== $owner) {
+                throw new TranslationIssue('gateway', 'Sprachzuordnung für Bulletpoint oder Alt-Text ungültig.');
+            }
+            $ids[$lang] = $isImage ? $owner : (int)($row['id'] ?? 0);
+            if ($ids[$lang] <= 0) { throw new TranslationIssue('gateway', 'Eigenschaftswert ohne ID.'); }
+            $value = $row[$isImage ? 'alternate' : 'value'] ?? '';
+            if (!is_string($value)) { throw new TranslationIssue('gateway', 'Unerwartetes Textformat.'); }
+            $localized[$lang] = $value;
+        }
+        // Never invent an alt text or remove a locale when the German field is empty.
+        if (TranslationEngine::blank($localized['de'] ?? '')) { return; }
+        if (isset($this->extraFields[$field])) { throw new TranslationIssue('gateway', 'Doppelte Textzuordnung.'); }
+        $this->extraFields[$field] = ['image'=>$isImage, 'owner'=>$owner, 'ids'=>$ids];
+        foreach ($localized as $lang => $text) {
+            if (!isset($result[$lang])) { $result[$lang] = ['_extra_only'=>true]; }
+            $result[$lang]['_extra'][$field] = $text;
+        }
+    }
+
     public function writeTexts(array $candidate, string $lang, array $changes, bool $exists): void
     {
-        if (!isset($this->http->settings()['targets'][$lang]) || array_diff(array_keys($changes), TranslationEngine::FIELDS)) { throw new TranslationIssue('gateway', 'Nicht freigegebene Textänderung.'); }
-        $path = '/rest/items/' . (int)$candidate['item_id'] . '/variations/' . (int)$candidate['variation_id'] . '/descriptions' . ($exists ? '/' . $lang : '');
-        $this->http->request('plenty', $exists ? 'PUT' : 'POST', $path, array_merge(['itemId' => $candidate['item_id'], 'lang' => $lang], $changes));
+        $item = (int)$candidate['item_id'];
+        $article = array_intersect_key($changes, array_flip(TranslationEngine::FIELDS));
+        $extra = array_diff_key($changes, $article);
+        if (!isset($this->http->settings()['targets'][$lang]) ||
+            ($extra && ($this->snapshotItem !== $item || array_diff_key($extra, $this->extraFields)))) {
+            throw new TranslationIssue('gateway', 'Nicht freigegebene Textänderung.');
+        }
+        if ($article) {
+            $path = '/rest/items/' . $item . '/variations/' . (int)$candidate['variation_id'] . '/descriptions' . ($exists ? '/' . $lang : '');
+            $this->http->request('plenty', $exists ? 'PUT' : 'POST', $path, array_merge(['itemId'=>$item, 'lang'=>$lang], $article));
+        }
+        foreach ($extra as $field => $text) {
+            $entry = $this->extraFields[$field];
+            $rowId = $entry['ids'][$lang] ?? null;
+            if ($entry['image']) {
+                $path = '/rest/items/' . $item . '/images/' . $entry['owner'] . '/names' . ($rowId ? '/' . $lang : '');
+                $body = ['imageId'=>$entry['owner'], 'lang'=>$lang, 'alternate'=>$text];
+            } else {
+                $path = '/rest/v2/properties/relations/values' . ($rowId ? '/' . $rowId : '');
+                $body = ['relationId'=>$entry['owner'], 'lang'=>$lang, 'value'=>$text];
+            }
+            $this->http->request('plenty', $rowId ? 'PUT' : 'POST', $path, $body);
+        }
     }
     private function hasTag(int $variation, int $tag): bool
     {
