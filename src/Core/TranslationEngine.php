@@ -107,11 +107,16 @@ class TranslationEngine
         return count($matches[0]);
     }
 
-    private function selected(array $row): array
+    private function selected(array $row, array $fields = null): array
     {
         $result = [];
-        foreach (self::FIELDS as $field) {
-            $value = $row[$field] ?? '';
+        if ($fields === null) {
+            $extra = array_keys($row['_extra'] ?? []);
+            sort($extra, SORT_STRING);
+            $fields = array_merge(self::FIELDS, $extra);
+        }
+        foreach ($fields as $field) {
+            $value = $row['_extra'][$field] ?? $row[$field] ?? '';
             if (!is_string($value)) {
                 throw new TranslationIssue('invalid_text', 'Ungültiges Textformat.');
             }
@@ -139,9 +144,9 @@ class TranslationEngine
         $baseline = $this->store->get('baseline:' . $candidate['item_id']) ?? [];
         $targets = []; $conflicts = [];
         foreach ($this->targets as $lang => $code) {
-            $before = $this->selected($rows[$lang] ?? []);
+            $before = $this->selected($rows[$lang] ?? [], array_keys($source));
             $needed = []; $reasons = [];
-            foreach (self::FIELDS as $field) {
+            foreach (array_keys($source) as $field) {
                 $old = $baseline[$lang][$field] ?? null;
                 if (self::blank($source[$field])) {
                     $reasons[$field] = 'source_empty';
@@ -150,6 +155,8 @@ class TranslationEngine
                     }
                 } elseif (self::blank($before[$field])) {
                     $needed[$field] = $source[$field]; $reasons[$field] = 'missing';
+                } elseif ($old === null && !in_array($field, self::FIELDS, true) && $before[$field] !== $source[$field]) {
+                    $reasons[$field] = 'existing_translation';
                 } elseif ($old === null) {
                     $needed[$field] = $source[$field]; $reasons[$field] = 'untracked';
                 } elseif ($old['source'] !== $source[$field]) {
@@ -161,7 +168,7 @@ class TranslationEngine
                     $reasons[$field] = $old['target'] === $before[$field] ? 'unchanged' : 'target_edited';
                 }
             }
-            $targets[$lang] = ['before' => $before, 'needed' => $needed, 'reasons' => $reasons, 'changes' => [], 'exists' => isset($rows[$lang])];
+            $targets[$lang] = ['before' => $before, 'needed' => $needed, 'reasons' => $reasons, 'changes' => [], 'exists' => isset($rows[$lang]) && empty($rows[$lang]['_extra_only'])];
         }
         return ['candidate' => $candidate, 'source' => $source, 'source_hash' => self::hash($source), 'targets' => $targets, 'conflicts' => $conflicts, 'policy' => $this->settings['policy'], 'status' => 'preparing', 'write_started' => false];
     }
@@ -190,6 +197,21 @@ class TranslationEngine
         $fresh = $this->plan($candidate);
         $job = $this->store->get($key);
         if ($job && $job['status'] !== 'complete') {
+            // An older partially applied job may predate the two additional field types.
+            // Retain its paid work and write history when the original inputs still match.
+            $added = array_diff_key($fresh['source'], $job['source']);
+            if ($job['write_started'] && empty($job['tagging_started']) && $added &&
+                $job['policy'] === $fresh['policy'] &&
+                $job['source'] === array_intersect_key($fresh['source'], $job['source']) &&
+                !array_intersect_key($added, array_flip(self::FIELDS))) {
+                foreach ($this->targets as $lang => $code) {
+                    foreach (['needed', 'before', 'reasons'] as $keyPart) {
+                        $job['targets'][$lang][$keyPart] += array_intersect_key($fresh['targets'][$lang][$keyPart], $added);
+                    }
+                }
+                $job['source'] = $fresh['source'];
+                $job['source_hash'] = $fresh['source_hash'];
+            }
             if ($job['source_hash'] !== $fresh['source_hash'] || $job['policy'] !== $fresh['policy']) {
                 if ($job['write_started']) {
                     throw new TranslationIssue('policy_after_partial_write', 'Quelle oder Glossar nach Teilübernahme geändert; manuell klären.');
@@ -270,12 +292,13 @@ class TranslationEngine
                 throw new TranslationIssue('trigger_removed', 'Auslöser-Tag entfernt.');
             }
             foreach ($this->targets as $lang => $code) {
+                if (!$job['targets'][$lang]['changes']) { continue; }
                 $job['active_language'] = $lang; unset($job['active_field']);
                 $rows = $this->gateway->texts($candidate);
                 if (self::hash($this->selected($rows['de'] ?? [])) !== $job['source_hash']) {
                     throw new TranslationIssue('source_changed', 'Deutscher Text während Verarbeitung geändert.');
                 }
-                $current = $this->selected($rows[$lang] ?? []); $changes = [];
+                $current = $this->selected($rows[$lang] ?? [], array_keys($job['source'])); $changes = [];
                 foreach ($job['targets'][$lang]['changes'] as $field => $value) {
                     $value = self::storedText($field, $value);
                     if (self::storedText($field, $current[$field]) === $value) { continue; }
@@ -286,15 +309,15 @@ class TranslationEngine
                 }
                 if ($changes) {
                     $job['write_started'] = true; $job['status'] = 'applying'; $this->store->put($key, $job);
-                    if (!isset($rows[$lang]) && !isset($changes['name'])) { throw new TranslationIssue('missing_target_name', 'Neue Sprache ohne Artikelname.'); }
-                    $this->gateway->writeTexts($candidate, $lang, $changes, isset($rows[$lang]));
+                    if ((!isset($rows[$lang]) || !empty($rows[$lang]['_extra_only'])) && !isset($changes['name'])) { throw new TranslationIssue('missing_target_name', 'Neue Sprache ohne Artikelname.'); }
+                    $this->gateway->writeTexts($candidate, $lang, $changes, isset($rows[$lang]) && empty($rows[$lang]['_extra_only']));
                 }
             }
             $job['phase'] = 'readback';
             $rows = $this->gateway->texts($candidate);
             if (self::hash($this->selected($rows['de'] ?? [])) !== $job['source_hash']) { throw new TranslationIssue('source_changed', 'Quelle vor Rückleseprüfung geändert.'); }
             foreach ($this->targets as $lang => $code) {
-                $current = $this->selected($rows[$lang] ?? []);
+                $current = $this->selected($rows[$lang] ?? [], array_keys($job['source']));
                 foreach ($job['targets'][$lang]['changes'] as $field => $value) {
                     if (self::storedText($field, $current[$field]) !== self::storedText($field, $value)) {
                         throw new TranslationIssue('readback_mismatch', 'Rückleseprüfung fehlgeschlagen: ' . $lang . ':' . $field . '.');
@@ -306,7 +329,12 @@ class TranslationEngine
             }
             $baseline = $this->store->get('baseline:' . $candidate['item_id']) ?? [];
             foreach ($this->targets as $lang => $code) {
-                $current = $this->selected($rows[$lang] ?? []);
+                $current = $this->selected($rows[$lang] ?? [], array_keys($job['source']));
+                foreach ($job['targets'][$lang]['reasons'] as $field => $reason) {
+                    if ($reason === 'existing_translation' && $current[$field] === $job['targets'][$lang]['before'][$field]) {
+                        $baseline[$lang][$field] = ['source'=>$job['source'][$field], 'target'=>$current[$field]];
+                    }
+                }
                 foreach ($job['targets'][$lang]['changes'] as $field => $value) {
                     $baseline[$lang][$field] = ['source' => $job['source'][$field], 'target' => $current[$field]];
                 }
