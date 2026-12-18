@@ -9,11 +9,12 @@ class Gateway
     private $lastBilledCharacters = null;
     private $http;
     private $propertyValues;
+    private $imageNames;
     private $extraFields = [];
     private $snapshotItem = 0;
     private const BULLET_PROPERTIES = [26, 27, 28];
-    public function __construct(HttpClient $http, $propertyValues = null)
-    { $this->http = $http; $this->propertyValues = $propertyValues; }
+    public function __construct(HttpClient $http, $propertyValues = null, $imageNames = null)
+    { $this->http = $http; $this->propertyValues = $propertyValues; $this->imageNames = $imageNames; }
     private function rows($response): array
     {
         if (!is_array($response)) { throw new TranslationIssue('gateway', 'Unerwartete API-Liste.'); }
@@ -115,7 +116,16 @@ class Gateway
                 throw new TranslationIssue('gateway', 'Artikelbild-Zuordnung ungültig.');
             }
             $names = isset($image['names']) ? $this->rows($image['names']) : $this->pages($path . '/' . $id . '/names');
-            $this->recordExtra($result, 'imageAlt:' . $id, $id, $names, true);
+            $field = 'imageAlt:' . $id;
+            $this->recordExtra($result, $field, $id, $names, true);
+            if (isset($this->extraFields[$field])) {
+                $createName = (string)($result['de']['name'] ?? '');
+                foreach ($names as $nameRow) {
+                    if (strtolower((string)($nameRow['lang'] ?? '')) === 'de' &&
+                        is_string($nameRow['name'] ?? null) && trim($nameRow['name']) !== '') { $createName = $nameRow['name']; break; }
+                }
+                $this->extraFields[$field]['create_name'] = $createName;
+            }
         }
     }
 
@@ -162,8 +172,19 @@ class Gateway
             $entry = $this->extraFields[$field];
             $rowId = $entry['ids'][$lang] ?? null;
             if ($entry['image']) {
-                $path = '/rest/items/' . $item . '/images/' . $entry['owner'] . '/names' . ($rowId ? '/' . $lang : '');
                 $body = ['imageId'=>$entry['owner'], 'lang'=>$lang, 'alternate'=>$text];
+                if (!$rowId) {
+                    $name = $entry['create_name'] ?? '';
+                    if (trim($name) === '') { throw new TranslationIssue('missing_image_name', 'Bildname für neuen Spracheintrag fehlt.'); }
+                    TranslationEngine::checkMarkup($name);
+                    $body['name'] = $name;
+                }
+                if ($this->imageNames === null) {
+                    $this->imageNames = pluginApp(\Plenty\Modules\Item\ItemImage\Contracts\ItemImageNameRepositoryContract::class);
+                }
+                // Existing localized image titles are never part of an update.
+                if ($rowId) { $this->imageNames->update($body, (int)$entry['owner'], $lang); }
+                else { $this->imageNames->create($body); }
             } else {
                 $body = ['relationId'=>$entry['owner'], 'lang'=>$lang, 'value'=>$text];
                 if ($this->propertyValues === null) {
@@ -173,9 +194,7 @@ class Gateway
                 // values; the snapshot above still limits property, owner and locale.
                 if ($rowId) { $this->propertyValues->update((int)$rowId, $body); }
                 else { $this->propertyValues->create($body); }
-                continue;
             }
-            $this->http->request('plenty', $rowId ? 'PUT' : 'POST', $path, $body);
         }
     }
     private function hasTag(int $variation, int $tag): bool
