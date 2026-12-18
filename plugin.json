@@ -2,7 +2,7 @@
   "name": "WaldorfshopTranslations",
   "namespace": "WaldorfshopTranslations",
   "type": "general",
-  "version": "0.6.2",
+  "version": "0.6.3",
   "license": "proprietary",
   "isClosedSource": true,
   "description": "Konfigurierbare Plenty-Artikelübersetzung mit DeepL, Glossar und feldweisem Änderungsvergleich.",
@@ -12,7 +12,5 @@
   "dependencies": {
     "guzzlehttp/guzzle": "7.15.5"
   },
-  "checkOnBuild": [
-    "WaldorfshopTranslations\\Migrations\\ExecuteItem42989741"
-  ]
+  "checkOnBuild": []
 }
