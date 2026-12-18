@@ -32,7 +32,24 @@ try {
     if ($method === 'POST' || $method === 'PUT') { $options['json'] = $body; }
     $response = $client->request($method, $origins[$service] . $path, $options);
     $status = $response->getStatusCode();
-    if ($status < 200 || $status >= 300) { return ['ok' => false, 'status' => $status]; }
+    if ($status < 200 || $status >= 300) {
+        $failure = ['ok'=>false, 'status'=>$status];
+        if ($service === 'plenty' && $status === 403) {
+            $errorBody = (string)$response->getBody();
+            if (strlen($errorBody) <= 65536) {
+                $errorData = json_decode($errorBody, true);
+                $missing = $errorData['error']['missing_permissions'] ?? [];
+                $failure['missing_permissions'] = [];
+                if (is_array($missing)) {
+                    foreach (array_keys($missing) as $permission) {
+                        if (is_string($permission) && preg_match('/^[a-zA-Z0-9._-]{1,160}$/D', $permission)) { $failure['missing_permissions'][] = $permission; }
+                    }
+                }
+            }
+        }
+        // Return permission identifiers only, never raw API bodies or credentials.
+        return $failure;
+    }
     $text = (string)$response->getBody();
     if (strlen($text) > 8388608) { return ['ok' => false, 'status' => 0]; }
     $data = $text === '' ? null : json_decode($text, true, 512, JSON_THROW_ON_ERROR);
