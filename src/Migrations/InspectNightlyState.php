@@ -13,6 +13,15 @@ use WaldorfshopTranslations\Core\TranslationIssue;
 class InspectNightlyState
 {
     use Loggable;
+    private function kind($value): string
+    {
+        if (is_string($value)) { return 'string'; }
+        if (is_int($value)) { return 'integer'; }
+        if (is_array($value)) { return 'array'; }
+        if ($value === true || $value === false) { return 'boolean'; }
+        if ($value === null) { return 'null'; }
+        return 'other';
+    }
     private function pick($value, array $keys)
     {
         return is_array($value) ? array_intersect_key($value, array_fill_keys($keys, true)) : null;
@@ -24,13 +33,13 @@ class InspectNightlyState
         foreach ($value as $key => $entry) {
             $next = $path . '/' . (string)$key;
             if (preg_match('/(?:^|[.\/])(automaticEnabled|writesAllowed)$/D', (string)$key)) {
-                $out[] = ['path'=>$next, 'type'=>gettype($entry), 'value'=>is_scalar($entry) ? $entry : null];
+                $out[] = ['path'=>$next, 'type'=>$this->kind($entry), 'value'=>in_array($entry, ['0','1',0,1,true,false,null], true) ? $entry : null];
             } elseif (is_array($entry)) {
                 $out = array_merge($out, $this->flags($entry, $next));
             }
         }
         if (isset($value['key']) && preg_match('/(?:^|[.\/])(automaticEnabled|writesAllowed)$/D', (string)$value['key']) && array_key_exists('value', $value)) {
-            $out[] = ['path'=>$path . '/' . $value['key'], 'type'=>gettype($value['value']), 'value'=>is_scalar($value['value']) ? $value['value'] : null];
+            $out[] = ['path'=>$path . '/' . $value['key'], 'type'=>$this->kind($value['value']), 'value'=>in_array($value['value'], ['0','1',0,1,true,false,null], true) ? $value['value'] : null];
         }
         return $out;
     }
@@ -39,7 +48,7 @@ class InspectNightlyState
         $report = ['probe'=>'nightly-read-only-2026-12-18', 'at'=>gmdate('c'), 'read_only'=>true, 'article_writes'=>0, 'paid_translation_requests'=>0];
         foreach (['automaticEnabled','writesAllowed'] as $key) {
             $value = $http->option($key, '0');
-            $report['test_runtime_flags'][$key] = ['type'=>gettype($value), 'value'=>$value, 'passes_strict_enabled_check'=>$value === '1'];
+            $report['test_runtime_flags'][$key] = ['type'=>$this->kind($value), 'value'=>$value, 'passes_strict_enabled_check'=>$value === '1'];
         }
         try {
             $report['stored_live_set_450_flags'] = $this->flags($configurations->export(450, 123));
