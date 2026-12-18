@@ -2,16 +2,17 @@
   "name": "WaldorfshopTranslations",
   "namespace": "WaldorfshopTranslations",
   "type": "general",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "license": "proprietary",
   "isClosedSource": true,
   "description": "Konfigurierbare Plenty-Artikelübersetzung mit DeepL, Glossar und feldweisem Änderungsvergleich.",
   "author": "Universnatur GmbH",
   "serviceProvider": "WaldorfshopTranslations\\Providers\\TranslationServiceProvider",
-  "runOnBuild": [
-    "WaldorfshopTranslations\\Migrations\\ExecuteItem42989741"
-  ],
+  "runOnBuild": [],
   "dependencies": {
     "guzzlehttp/guzzle": "7.15.5"
-  }
+  },
+  "checkOnBuild": [
+    "WaldorfshopTranslations\\Migrations\\ExecuteItem42989741"
+  ]
 }
