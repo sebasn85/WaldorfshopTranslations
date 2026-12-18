@@ -53,10 +53,10 @@ class InspectNightlyState
         try {
             $report['stored_live_set_450_flags'] = $this->flags($configurations->export(450, 123));
         } catch (\Throwable $error) { $report['configuration_export_issue'] = TranslationIssue::details($error); }
-        foreach (['nightly-run','nightly-last-issue','global-lock','last-result','job:42989741','budget:' . gmdate('Y-m')] as $key) {
+        foreach (['nightly-run','nightly-last-issue','global-lock','last-result','job:42989741','job:42988838','budget:' . gmdate('Y-m')] as $key) {
             try {
                 $state = $store->get($key);
-                $report['state'][$key] = $this->pick($state, ['day','status','total','cursor','complete','failed','review_required','skipped','cancelled','in_flight','last_issue','code','message','phase','started','at','kind','error','validation_error','conflicts','write_started','characters','items','updated_at','policy_hash']);
+                $report['state'][$key] = $this->pick($state, ['day','status','total','cursor','complete','failed','review_required','skipped','cancelled','in_flight','last_issue','code','message','phase','started','at','kind','error','validation_error','conflicts','write_started','active_language','active_field','failure','characters','items','updated_at','policy_hash']);
                 if ($key === 'job:42989741' && is_array($state)) {
                     $report['job_keys'] = array_keys($state);
                     $report['job_candidate'] = $this->pick($state['candidate'] ?? null, ['item_id','variation_id','tagged_variation_ids']);
@@ -77,6 +77,11 @@ class InspectNightlyState
                 }
             }
         } catch (\Throwable $error) { $report['candidate_issue'] = TranslationIssue::details($error); }
+        try {
+            $review = pluginApp(Runner::class)->recoveryPreview(42989741);
+            unset($review['review_token']);
+            $report['recovery_preview'] = $review;
+        } catch (\Throwable $error) { $report['recovery_preview_issue'] = TranslationIssue::details($error); }
         $this->getLogger('NightlyReadOnly20261218')->error('Read-only translation runtime diagnosis', ['report_json'=>json_encode($report, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)]);
     }
 }
