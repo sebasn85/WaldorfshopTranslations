@@ -46,11 +46,7 @@ class ProductFieldHttp extends ConfigurationHttpFixture
         if ($method === 'POST' || $method === 'PUT') {
             $lang = $body['lang'];
             if (isset($body['relationId'])) {
-                $relation = $body['relationId'];
-                $old = $this->bulletValues[$relation][$lang] ?? null;
-                expect($method === ($old ? 'PUT' : 'POST'));
-                expect($path === '/rest/v2/properties/relations/values' . ($old ? '/' . $old['id'] : ''));
-                $this->bulletValues[$relation][$lang] = $body + ['id'=>$old['id'] ?? 3000+$relation];
+                throw new RuntimeException('Property values must use the official SDK repository.');
             } elseif (isset($body['imageId'])) {
                 $image = $body['imageId'];
                 $old = $this->imageNames[$image][$lang] ?? null;
@@ -63,6 +59,33 @@ class ProductFieldHttp extends ConfigurationHttpFixture
             return [];
         }
         throw new RuntimeException('Unexpected fixture route: ' . $path);
+    }
+}
+
+class ProductFieldPropertyValues
+{
+    private $http;
+    public $calls = [];
+    public function __construct(ProductFieldHttp $http) { $this->http = $http; }
+    public function create(array $body)
+    {
+        $old = $this->http->bulletValues[$body['relationId']][$body['lang']] ?? null;
+        expect($old === null, 'Existing property locale must be updated.');
+        return $this->save('create', 3000+$body['relationId'], $body);
+    }
+    public function update(int $id, array $body)
+    {
+        $old = $this->http->bulletValues[$body['relationId']][$body['lang']] ?? null;
+        expect($old !== null && $old['id'] === $id, 'Update must use the owned locale ID.');
+        return $this->save('update', $id, $body);
+    }
+    private function save(string $method, int $id, array $body)
+    {
+        $this->calls[] = [$method,$id,$body];
+        $this->http->bulletValues[$body['relationId']][$body['lang']] = $body + ['id'=>$id];
+        $this->http->writes[] = ['sdk:' . $method . ':' . $id,$body];
+        if ($this->http->loseFirstResponse) { $this->http->loseFirstResponse=false; throw new RuntimeException('Lost SDK write response'); }
+        return $body + ['id'=>$id];
     }
 }
 
@@ -89,7 +112,7 @@ function productFieldTests(): array
             $settings['targets'] = ['en'=>'EN-GB'];
             $store->put('baseline:42',['en'=>['name'=>['source'=>'Set','target'=>'Set']]]);
             $http = new ProductFieldHttp();
-            $gateway = new ProductFieldGateway($http);
+            $gateway = new ProductFieldGateway($http, new ProductFieldPropertyValues($http));
             $engine = new TranslationEngine($store,$gateway,$settings);
             expect($engine->run($candidate,false)['status'] === 'prepared');
             expect($gateway->calls === 3 && !$http->writes);
@@ -106,13 +129,15 @@ function productFieldTests(): array
         },
         'missing image locale creates only an alternate on the correct image'=>function () {
             $http = new ProductFieldHttp();
-            $gateway = new ProductFieldGateway($http);
+            $gateway = new ProductFieldGateway($http, new ProductFieldPropertyValues($http));
             $candidate = ['item_id'=>42,'variation_id'=>420];
             $gateway->texts($candidate);
             $gateway->writeTexts($candidate,'fr',['imageAlt:77'=>'Quatre silhouettes'],false);
             expect($http->imageNames[77]['fr'] === ['imageId'=>77,'lang'=>'fr','alternate'=>'Quatre silhouettes']);
             raises(function () use ($gateway,$candidate) { $gateway->writeTexts($candidate,'de',['imageAlt:77'=>'bad'],true); });
             raises(function () use ($gateway,$candidate) { $gateway->writeTexts($candidate,'en',['imageAlt:999'=>'bad'],true); });
+            raises(function () use ($gateway,$candidate) { $gateway->writeTexts($candidate,'en',['bullet:420:29:129'=>'bad'],true); });
+            raises(function () use ($gateway,$candidate) { $gateway->writeTexts($candidate,'en',['bullet:421:28:128'=>'bad'],true); });
             expect(count($http->writes) === 1);
         }
     ];
