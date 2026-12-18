@@ -12,6 +12,8 @@ class HttpClient
     private $token = '';
     private $settings;
     private $deadline = 0;
+    private $lastRejectedRequest = [];
+    public function lastRejectedRequest(): array { return $this->lastRejectedRequest; }
     public function __construct(LibraryCallContract $library, ConfigRepository $config)
     { $this->library = $library; $this->config = $config; }
     public function option(string $key, $default = '')
@@ -45,6 +47,8 @@ class HttpClient
         }
         if (!is_array($result) || ($result['ok'] ?? false) !== true) {
             $status = (int)($result['status'] ?? 0);
+            // Fixed request metadata only; never credentials, bodies or query values.
+            $this->lastRejectedRequest = ['service'=>$service, 'method'=>$method, 'path'=>$path, 'status'=>$status];
             if (($service === 'deepl' && $path === '/v2/translate' && in_array($status, [400, 413, 422], true)) ||
                 ($service === 'plenty' && (strpos($path, '/rest/items/') === 0 || strpos($path, '/rest/v2/properties/relations') === 0) && in_array($status, [400, 404, 409, 410, 413, 422], true))) {
                 throw new TranslationIssue('api_rejected', $service . ': Artikelanfrage abgelehnt (HTTP ' . $status . ').');
