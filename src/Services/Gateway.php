@@ -8,10 +8,12 @@ class Gateway
 {
     private $lastBilledCharacters = null;
     private $http;
+    private $propertyValues;
     private $extraFields = [];
     private $snapshotItem = 0;
     private const BULLET_PROPERTIES = [26, 27, 28];
-    public function __construct(HttpClient $http) { $this->http = $http; }
+    public function __construct(HttpClient $http, $propertyValues = null)
+    { $this->http = $http; $this->propertyValues = $propertyValues; }
     private function rows($response): array
     {
         if (!is_array($response)) { throw new TranslationIssue('gateway', 'Unerwartete API-Liste.'); }
@@ -163,8 +165,15 @@ class Gateway
                 $path = '/rest/items/' . $item . '/images/' . $entry['owner'] . '/names' . ($rowId ? '/' . $lang : '');
                 $body = ['imageId'=>$entry['owner'], 'lang'=>$lang, 'alternate'=>$text];
             } else {
-                $path = '/rest/v2/properties/relations/values' . ($rowId ? '/' . $rowId : '');
                 $body = ['relationId'=>$entry['owner'], 'lang'=>$lang, 'value'=>$text];
+                if ($this->propertyValues === null) {
+                    $this->propertyValues = pluginApp(\Plenty\Modules\Property\V2\Contracts\PropertyRelationValueRepositoryContract::class);
+                }
+                // The official property repository handles language-specific text
+                // values; the snapshot above still limits property, owner and locale.
+                if ($rowId) { $this->propertyValues->update((int)$rowId, $body); }
+                else { $this->propertyValues->create($body); }
+                continue;
             }
             $this->http->request('plenty', $rowId ? 'PUT' : 'POST', $path, $body);
         }
