@@ -48,7 +48,7 @@ class HttpClient
         if (!is_array($result) || ($result['ok'] ?? false) !== true) {
             $status = (int)($result['status'] ?? 0);
             // Fixed request metadata only; never credentials, bodies or query values.
-            $this->lastRejectedRequest = ['service'=>$service, 'method'=>$method, 'path'=>$path, 'status'=>$status];
+            $this->lastRejectedRequest = ['service'=>$service, 'method'=>$method, 'path'=>$path, 'status'=>$status, 'missing_permissions'=>$result['missing_permissions'] ?? []];
             if (($service === 'deepl' && $path === '/v2/translate' && in_array($status, [400, 413, 422], true)) ||
                 ($service === 'plenty' && (strpos($path, '/rest/items/') === 0 || strpos($path, '/rest/v2/properties/relations') === 0) && in_array($status, [400, 404, 409, 410, 413, 422], true))) {
                 throw new TranslationIssue('api_rejected', $service . ': Artikelanfrage abgelehnt (HTTP ' . $status . ').');
